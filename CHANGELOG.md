@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- **工具 Agent 没有模型调用次数上限**：`quick`/`agent` 模式的 ReAct Agent（`get_react_agent`）无模型调用上限，模型持续请求工具会一直跑到 `create_agent` 的递归上限（实测 ~2,500 次调用）后抛 `GraphRecursionError`，`/query` 返回 500——按量计费端点下单题可产生数千次计费请求（社区 #10 离线复现报告）。新增 `react_agent_max_model_calls`（默认 20，`Field(ge=1)` 启动即拒非法值）+ `ModelCallLimitMiddleware(run_limit, exit_behavior="error")`，`run_react_agent` 捕获超限异常后返回明确提示文案；source 徽章标 `refused`（拒绝回答，非"常识未验证"）并记 `react_agent_model_call_limit_reached` warning（租户/问题截断，可观测触发频率）。社区 PR #11 主体实现（langchain 1.0.0 wheel 实查 `model_call_limit` 模块在声明版本范围内可用）+ 评审 P2/P3 两项收尾
 - **plan 模式的流式综合从未生效过**：综合阶段调 `_stream_answer(...)` 少传了 `llm` 参数（该参数无默认值），每次必然 `TypeError` 被 `except` 吞掉后走非流式 `chat` 兜底——plan 模式的打字机效果从未工作过，且每次多付一次全量等待。修复为缺省解析默认单例（plan_agent 单测覆盖率 3%，此前从未暴露）
 - **chat_json 的"结构化输出最佳方案"从未生效过**：`_create_pydantic_model` 用 pydantic v1 的 `__config__=type(...)` 写法，pydantic 2 下 `create_model` 直接 `TypeError` 被吞——所有带 schema 的调用都静默走 `json_object` 兜底。改为 `ConfigDict(extra="allow")`。现无生产调用方传 schema（零爆炸半径），但文档声称的路径首次真正可用
 - **短期记忆 token 估算对中文低估 4 倍**：`chars/4` 口径下中文按 0.25 token/字计，`max_context_tokens=2000` 实际放进约 8k 字符，压缩触发线几乎不打（长对话 context 持续膨胀）。改为 CJK 字符×1.0（偏保守，出错方向是"提前压缩"）+ 其余×0.25。**行为变化**：纯中文长对话的治理窗口实质变小——golden v5 多轮口径是在旧估算下测得 judge 0.950，建议重跑对照确认无回退
@@ -25,7 +26,7 @@
 
 ### 验证口径（诚实声明）
 
-- 单测 240 passed（较上轮 +22：社区 PR doctor 测试 17 + 本轮温度贯通 3 / round 字段 1 / 批量查询 1）；ruff 项目全规则全过
+- 单测 244 passed（较上轮 +4：#10 工具Agent调用上限回归 4）；ruff 项目全规则全过
 - **未跑 golden 对照**：kb 片段截断、token 估算校准（多轮治理窗口变小）、plan 并行三项都改了运行时行为——改动前后 `deeprag eval run` 对照待跑；其中 token 校准一项建议必跑（v5 多轮 judge 0.950 的测量口径变了）
 - 修复合计经离线假对象单测验证行为正确性；延迟收益（方案缓存、并行）的量化未实测
 

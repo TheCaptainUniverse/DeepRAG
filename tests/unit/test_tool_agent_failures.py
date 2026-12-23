@@ -70,6 +70,8 @@ def test_a_model_stuck_calling_tools_stops_at_the_default_limit(stuck_agent):
     assert model.calls == DEFAULT_LIMIT
     # 用户看到的是"超过上限"的说明 / The user is told the step limit was reached.
     assert "上限" in result["generation"]
+    # 徽章语义: 步数超限是拒绝回答, 不是常识回答 / Badge semantics: a step-limit notice is a refusal.
+    assert result["source"] == "refused"
 
 
 def test_the_limit_comes_from_settings(stuck_agent, monkeypatch):
@@ -80,6 +82,7 @@ def test_the_limit_comes_from_settings(stuck_agent, monkeypatch):
     result = ask("现在几点?")
     assert model.calls == 3
     assert "上限" in result["generation"]
+    assert result["source"] == "refused"
 
 
 @pytest.mark.parametrize("limit", [0, -1])

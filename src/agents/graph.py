@@ -307,7 +307,7 @@ def _make_reply_direct_node(llm: LLMClient):
 
 def _tool_agent_node(retriever):
     async def _tool_agent(state: AgentState) -> dict:
-        """带工具的ReAct Agent(quick + agent常态共用): create_agent驱动. source=tool|fallback_unverified."""
+        """带工具的ReAct Agent(quick + agent常态共用): create_agent驱动. source=tool|fallback_unverified|refused(步数超限)."""
         from src.agents.react_agent import run_react_agent
         res = await run_react_agent(retriever, state["question"],
                                     tenant_id=state.get("tenant_id", "default"),

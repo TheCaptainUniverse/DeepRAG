@@ -4,6 +4,8 @@ from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededE
 from langchain_core.messages import ToolMessage
 from langgraph.config import get_stream_writer
 
+from src.core.logging import log
+
 # Returned when the tool agent reaches react_agent_max_model_calls (Settings) without a final answer.
 STEP_LIMIT_ANSWER = "抱歉，这个问题需要的工具调用步骤超过了上限，没能完成。可以换个更具体的问法再试。"
 
@@ -13,7 +15,7 @@ async def run_react_agent(retriever, question: str, tenant_id: str = "default",
                           memory_context: str = "") -> dict:
     """create_agent 驱动的 ReAct 闭环: astream 流式, 映射前端 thought/tool_call/token 事件。
 
-    调过工具→source=tool; 没调(纯常识)→fallback_unverified.
+    调过工具→source=tool; 没调(纯常识)→fallback_unverified; 触达调用上限→refused.
     memory_context: P1/P2 长期+实体记忆(用户画像/历史), 拼到当前问题前作为背景。
 
     ponytail: 复杂度集中在streaming映射(messages→token打字机, updates→tool_call展示)。
@@ -39,7 +41,11 @@ async def run_react_agent(retriever, question: str, tenant_id: str = "default",
     try:
         return await _stream_agent(agent, msgs, configurable, writer)
     except ModelCallLimitExceededError:
-        return {"generation": STEP_LIMIT_ANSWER, "source": "fallback_unverified"}
+        # 评审P2: 上限触发须可观测(触发频率/租户分布), 静默吞掉会变成黑盒
+        log.warning("react_agent_model_call_limit_reached", tenant_id=tenant_id,
+                    question=question[:200])
+        # 评审P3: source是前端徽章枚举 — refused(拒绝回答)比fallback_unverified(常识未验证)贴切
+        return {"generation": STEP_LIMIT_ANSWER, "source": "refused"}
 
 
 async def _stream_agent(agent, msgs, configurable, writer) -> dict:
