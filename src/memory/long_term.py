@@ -414,7 +414,8 @@ class LongTermMemoryStore:
                 # 升序: access_count 低 → last_accessed/created 老 → 先淘汰
                 last = it.get("last_accessed") or it.get("created_at") or datetime.min
                 if last.tzinfo is not None:
-                    last = last.replace(tzinfo=None)
+                    # aware→本地墙钟再比较(直接剥tzinfo会把UTC写入当本地墙钟, 与naive本地排序偏差数小时)
+                    last = last.astimezone().replace(tzinfo=None)
                 return (it.get("access_count", 0), last)
             items.sort(key=_evict_key)
             excess = len(items) - self.max_per_user

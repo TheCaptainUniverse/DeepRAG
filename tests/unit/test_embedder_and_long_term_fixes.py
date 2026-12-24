@@ -90,3 +90,45 @@ async def test_long_term_search_handles_aware_timestamps_and_nonpositive_top_k()
     assert [item["id"] for item in results] == ["mem-1"]
 
     assert await store.search_with_scores("u1", "query", top_k=0) == []
+
+
+@pytest.mark.asyncio
+async def test_evict_mixed_aware_timestamps_normalized_to_local():
+    """LRU淘汰: aware时间戳须换算到本地墙钟再排序, 不能直接剥tzinfo。
+
+    用同一墙钟、两个时区(+08:00 早于 +00:00 八小时, 绝对时刻)构造判别:
+    直接剥tzinfo会两者相等→稳定排序保留原序→误淘汰 mem-b; 换算后必淘汰更老的 mem-a。
+    该判别与运行机器的本地时区无关。
+    """
+    from src.memory.long_term import LongTermMemoryStore
+
+    client = MagicMock()
+    client.collection_exists.return_value = True
+
+    async def fake_emb(_text: str) -> list[float]:
+        return [0.0] * 1024
+
+    store = LongTermMemoryStore(client=client, embedder=fake_emb, max_per_user=1)
+
+    items = [
+        {"id": "mem-b", "access_count": 0,
+         "created_at": store._parse_time("2026-12-24T08:00:00+00:00"),
+         "last_accessed": store._parse_time("2026-12-24T08:00:00+00:00")},
+        {"id": "mem-a", "access_count": 0,
+         "created_at": store._parse_time("2026-12-24T08:00:00+08:00"),
+         "last_accessed": store._parse_time("2026-12-24T08:00:00+08:00")},
+    ]
+
+    async def fake_list_all(user_id, memory_type=None, limit=200):
+        return items
+
+    deleted: list[str] = []
+
+    async def fake_delete_one(memory_id: str) -> None:
+        deleted.append(memory_id)
+
+    store.list_all = fake_list_all
+    store.delete_one = fake_delete_one
+
+    await store._evict_if_needed("u1")
+    assert deleted == ["mem-a"]
